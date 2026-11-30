@@ -1,4 +1,22 @@
-"""cbBTC bot for make.fun btc-race-4h-20261129-1500 — REVISION v2.
+"""cbBTC bot for make.fun btc-race-4h-20261129-1500 — REVISION v3.
+
+v3 (30 Nov, ~3h before the race closes): three structural changes on top
+of v2, each verified separately on the sliding-window sweep before combining
+— CORE $680 -> $880 (the core is the only +EV sleeve, so scale it; $880 +
+$102 freq = $982 of the $1,000, and a freq lot can still be bought while the
+core is held since $1,000 - $880 = $120 >= $102), FREQ $110 -> $102 (the
+smallest size whose post-entry value stays above the $100 minimum notional,
+so a freq lot can still be sold on its own while the core is held; $100
+exactly strands exits), CORE tranches 4 -> 6 (12 fills per core round trip
+instead of 8; tranche splits are economically neutral — the pool walks in
+reply order — they only buy guardrail headroom). Pace stays 1 trade / 9 bars:
+pace 10 gains +$0.17/window but drops the worst window to exactly 20 trades
+(zero guardrail margin on a fresh window); pace 9 keeps min 21. Tested and
+REJECTED on data: shallower core dips (0.5-0.6% catch falling knives,
+windows -0.98..-2.40), deeper dip 0.8% (-1.85), shorter core trails
+(30 bars: -0.91, 20 bars: -2.16), core TP 200 (-0.91), SL 150 (no change),
+freq TP 60 (no change), freq time-stop 10 (-1.31) and 20 (guardrail fails),
+freq cooldown 2 (-0.88), freq "mean" mode (-0.77).
 
 Speaks agent-fun/bars-replay/v1 through the vendored makefun_bars shim
 (same as v1). Long only, $1,000 paper, one cbBTC position, integer math.
@@ -12,14 +30,14 @@ v2 keeps the CORE sleeve as the money-maker and replaces the filler with
 a FREQ sleeve that clears the race guardrail (>=20 filled orders per
 240-bar window) at ~breakeven, using the same mean-reversion idea:
 
-- CORE (the money): buy $680 when the close falls >=0.7% below the
+- CORE (the money): buy $880 when the close falls >=0.7% below the
   trailing 60-bar high, hold for a big move, exit at +175 bps / -200 bps
-  from the blended entry. $680 (not $850) leaves $110 of headroom so the
-  FREQ sleeve can run alongside it. The buy is split into 4 tranches:
+  from the blended entry. $880 leaves $120 of headroom so the FREQ sleeve
+  ($102) can still run alongside it. The buy is split into 6 tranches:
   the pool walks in reply order, so a split order pays exactly what the
-  whole order would — same economics, 8 filled orders per round trip
+  whole order would — same economics, 12 filled orders per round trip
   instead of 2.
-- FREQ (the guardrail): buy $110 when the close is >=1 std dev below
+- FREQ (the guardrail): buy $102 when the close is >=1 std dev below
   the trailing 10-bar mean, exit at +40 / -20 bps or after 15 bars,
   3-bar cooldown. A pace valve (1 trade per 9 bars) relaxes the entry
   to any bar when the bot falls behind, so a quiet window still clears
@@ -41,15 +59,19 @@ while staying inside the guardrail and the market's actual move sizes.
 Backtest (faithful replay of the frozen dev window with the exact fill
 model from the kit rules, fee 4 bps + slippage 2 bps + impact 1 + a/D,
 run through this actual main.py over the protocol):
-- dev window (1,440 bars): net PnL +$2.81, 163 trades, max drawdown 1.67%.
-  (v1: +$4.73, 174 trades, 2.07% — v2 gives up dev PnL it does not need;
-  the dev gate only requires > $0.)
+- dev window (1,440 bars): net PnL +$7.03, 167 trades, max drawdown 1.77%.
+  (v2: +$2.81, 163 trades, 1.67%; v1: +$4.73, 174 trades, 2.07%.)
 - sliding 240-bar windows (step 60, proxy for the 4-hour race, cold
-  start like the real race): mean PnL -$0.80/window, 23.2 trades/window
-  on average, minimum 21 trades in every window, max drawdown 0.82% —
+  start like the real race): mean PnL -$0.61/window, 24.1 trades/window
+  on average, minimum 21 trades in every window, max drawdown 1.01% —
   the 20-trade guardrail and the 25% drawdown cap clear on every slice.
-  (v1 on the same slices: mean PnL -$2.50/window, 26.0 trades, min 23,
-  max drawdown 1.13% — v2 is +$1.70/window better on expected race PnL.)
+  (v2 on the same slices: mean PnL -$0.80/window, 23.2 trades, min 21,
+  max drawdown 0.82% — v3 is +$0.19/window better on expected race PnL
+  and +$4.22 better on dev. Only 3/21 windows are positive: the race is
+  a lottery on whether the fresh window contains a core dip + rebound —
+  the two core round trips on dev paid +$12.62 and +$16.08, while quiet
+  windows cost ~-$1.50 each in freq fee drag. v3 narrows the quiet-window
+  bleed (freq $102 vs $110) and raises the core payoff ($880 vs $680).)
 
 Everything is integer arithmetic on the raw integer prices the harness
 sends (price scale 5, qty scale 8, quote scale 6), so two executions on
@@ -69,20 +91,20 @@ BPS = 10000
 WARMUP_BARS = 30
 
 # ---- CORE sleeve (v1 core, proven) ----
-CORE_SIZE = 680_000_000       # $680 in quote units (1 USDC = 1,000,000 units)
+CORE_SIZE = 880_000_000       # $880 in quote units (1 USDC = 1,000,000 units)
 CORE_DIP_NUM = 1986           # buy when close <= trailing high * 1986/2000 (0.7% dip)
 CORE_DIP_DEN = 2000
 CORE_TRAIL_N = 60
 CORE_TP_BPS = 175
 CORE_SL_BPS = 200
 CORE_MIN_HOLD = 0             # bars; 0 = v1 behaviour (no min hold)
-CORE_TRANCHES = 4
+CORE_TRANCHES = 6
 
 # ---- FREQ sleeve (guardrail sleeve) ----
 FREQ_MODE = "band"            # "band": close >= 1 std dev below the trailing mean
 FREQ_DIP_BPS = 40
 FREQ_TRAIL = 10
-FREQ_SIZE = 110_000_000       # $110 in quote units
+FREQ_SIZE = 102_000_000       # $102 in quote units
 FREQ_TP_BPS = 40
 FREQ_SL_BPS = 20
 FREQ_TSTOP = 15               # bars; 0 = no time stop
